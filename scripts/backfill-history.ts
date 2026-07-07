@@ -1,15 +1,12 @@
 import { config } from "dotenv";
 config({ path: ".env.local" });
-import { neon } from "@neondatabase/serverless";
-import { drizzle } from "drizzle-orm/neon-http";
 import { desc } from "drizzle-orm";
+import { getDb } from "../src/lib/db";
 import { priceSnapshots } from "../src/lib/db/schema";
 import { fetchFxRates } from "../src/lib/prices";
 
-const sql = neon(process.env.DATABASE_URL!);
-const db = drizzle(sql);
-
 async function backfill() {
+  const db = getDb();
   const [fxRates, [latest]] = await Promise.all([
     fetchFxRates(),
     db.select().from(priceSnapshots).orderBy(desc(priceSnapshots.fetchedAt)).limit(1),
