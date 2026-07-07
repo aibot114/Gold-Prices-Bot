@@ -26,7 +26,7 @@ export default async function LoginPage({
 }) {
   const { error } = await searchParams;
   return (
-    <main className="flex min-h-screen items-center justify-center bg-zinc-950 p-6">
+    <main dir="ltr" lang="en" className="flex min-h-screen items-center justify-center bg-zinc-950 p-6">
       <form action={login} className="w-full max-w-sm space-y-4">
         <h1 className="text-xl font-semibold text-amber-400">🥇 Gold Bot Admin</h1>
         {error && <p className="text-sm text-red-400">Wrong password, try again.</p>}

@@ -6,7 +6,10 @@ export type EventType =
   | "prices_viewed"
   | "currency_changed"
   | "shops_searched"
-  | "language_set";
+  | "language_set"
+  | "send_failed"
+  | "free_text"
+  | "daily_pack_failed";
 
 interface LogEventInput {
   userId: number;
@@ -15,10 +18,11 @@ interface LogEventInput {
   language?: string;
   lat?: number;
   lng?: number;
+  text?: string;
 }
 
-/** Best-effort city label from coarse coordinates (free OSM Nominatim). */
-async function areaLabel(lat: number, lng: number): Promise<string | null> {
+/** Best-effort city+country from coarse coordinates (free OSM Nominatim). */
+async function reverseGeo(lat: number, lng: number): Promise<{ area: string | null; city: string | null; country: string | null }> {
   try {
     const r = await fetch(
       `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=12&accept-language=en`,
@@ -27,12 +31,16 @@ async function areaLabel(lat: number, lng: number): Promise<string | null> {
         signal: AbortSignal.timeout(3000),
       },
     );
-    if (!r.ok) return null;
+    if (!r.ok) return { area: null, city: null, country: null };
     const j = await r.json();
     const a = j.address ?? {};
-    return a.suburb ?? a.city_district ?? a.city ?? a.town ?? a.state ?? null;
+    return {
+      area: a.suburb ?? a.city_district ?? a.neighbourhood ?? null,
+      city: a.city ?? a.town ?? a.state ?? null,
+      country: a.country ?? null,
+    };
   } catch {
-    return null;
+    return { area: null, city: null, country: null };
   }
 }
 
@@ -41,7 +49,7 @@ export async function logEvent(input: LogEventInput): Promise<void> {
     // Coarse location only (~1km); exact GPS is never stored.
     const lat = input.lat !== undefined ? Math.round(input.lat * 100) / 100 : undefined;
     const lng = input.lng !== undefined ? Math.round(input.lng * 100) / 100 : undefined;
-    const label = lat !== undefined && lng !== undefined ? await areaLabel(lat, lng) : null;
+    const geo = lat !== undefined && lng !== undefined ? await reverseGeo(lat, lng) : { area: null, city: null, country: null };
 
     await getDb()
       .insert(events)
@@ -52,7 +60,10 @@ export async function logEvent(input: LogEventInput): Promise<void> {
         language: input.language,
         areaLat: lat !== undefined ? String(lat) : undefined,
         areaLng: lng !== undefined ? String(lng) : undefined,
-        areaLabel: label,
+        areaLabel: geo.area,
+        areaCity: geo.city,
+        areaCountry: geo.country,
+        messageText: input.text,
       });
   } catch (e) {
     console.error("logEvent failed", e);

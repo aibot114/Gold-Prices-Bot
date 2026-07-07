@@ -15,14 +15,18 @@ export const CURRENCIES = [
 
 export const t = {
   chooseLanguage: {
-    en: "👋 Welcome to Gold Prices Bot!\nاختر لغتك / Choose your language:",
-    ar: "👋 Welcome to Gold Prices Bot!\nاختر لغتك / Choose your language:",
+    en: "👋 Welcome to *Gold24Price*!\nاختر لغتك / Choose your language:",
+    ar: "👋 Welcome to *Gold24Price*!\nاختر لغتك / Choose your language:",
   },
   langButtonEn: { en: "English", ar: "English" },
   langButtonAr: { en: "العربية", ar: "العربية" },
   menuBody: {
-    en: "🥇 What would you like to do?",
-    ar: "🥇 ماذا تريد أن تفعل؟",
+    en: "🥇 What would you like to do?\n\n_Type *EN* / *عربي* to switch language_",
+    ar: "🥇 ماذا تريد أن تفعل؟\n\n_اكتب *EN* / *عربي* لتغيير اللغة_",
+  },
+  welcomeMenu: {
+    en: "*Gold24Price* 🥇\nI track live UAE gold prices (24/22/21/18K) in your currency and find top rated gold shops near you.\n\n_Type *EN* / *عربي* to switch language_",
+    ar: "*Gold24Price* 🥇\nأتابع أسعار الذهب الحية في الإمارات (24/22/21/18 قيراط) بعملتك وأجد أفضل محلات الذهب القريبة منك.\n\n_اكتب *EN* / *عربي* لتغيير اللغة_",
   },
   btnPrices: { en: "📊 Today's Prices", ar: "📊 أسعار اليوم" },
   btnCurrency: { en: "💱 Change Currency", ar: "💱 تغيير العملة" },
@@ -34,9 +38,9 @@ export const t = {
     ar: "⚠️ البث المباشر غير متاح — نعرض آخر الأسعار المعروفة.",
   },
   sinceYesterday: { en: "since yesterday", ar: "منذ الأمس" },
-  trustLine: {
-    en: "ℹ️ Jewellery shops add making charges (≈AED 10–20/g or 6–14%) + 5% VAT. 24K investment bars are VAT-free.",
-    ar: "ℹ️ محلات المجوهرات تضيف أجور صياغة (≈١٠–٢٠ درهم/جم أو ٦–١٤٪) + ٥٪ ضريبة. سبائك ٢٤ قيراط الاستثمارية معفاة من الضريبة.",
+  sourceLine: {
+    en: "📡 Live global spot rates (XAU/USD)\n🔗 wa.me/971524013502?text=hi",
+    ar: "📡 أسعار فورية عالمية (XAU/USD)\n🔗 wa.me/971524013502?text=hi",
   },
   chooseCurrency: {
     en: "💱 Choose your currency — I'll remember it for next time.",
@@ -45,12 +49,32 @@ export const t = {
   currencyListButton: { en: "Currencies", ar: "العملات" },
   currencySet: { en: "✅ Currency set to", ar: "✅ تم تعيين العملة إلى" },
   shareLocationPrompt: {
-    en: "📍 Share your location and I'll find gold shops near you.\n\nTap 📎 (attach) → Location → Send your current location.",
-    ar: "📍 شارك موقعك وسأجد لك محلات الذهب القريبة منك.\n\nاضغط 📎 (إرفاق) ← الموقع ← أرسل موقعك الحالي.",
+    en: "📍 Share your location and I'll find top rated gold shops near you.\n\nTap 📎 (attach) → Location → Send your current location.",
+    ar: "📍 شارك موقعك وسأجد لك أفضل محلات الذهب القريبة منك.\n\nاضغط 📎 (إرفاق) ← الموقع ← أرسل موقعك الحالي.",
   },
   shopsReply: {
-    en: "🏪 Here are gold shops near you:",
-    ar: "🏪 إليك محلات الذهب القريبة منك:",
+    en: "🏪 Here are top rated gold shops near you:",
+    ar: "🏪 إليك أفضل محلات الذهب القريبة منك:",
+  },
+  locationRetry: {
+    en: "I need a shared location 📎 → Location — or tap a button below.",
+    ar: "أحتاج موقعك المشترك 📎 ← الموقع — أو اضغط على زر أدناه.",
+  },
+  warmAck: {
+    en: "👍 Anytime! Tap a button below whenever you need prices.",
+    ar: "👍 في أي وقت! اضغط على زر أدناه متى احتجت الأسعار.",
+  },
+  mediaFallback: {
+    en: "I can only read text and shared locations.",
+    ar: "أستطيع قراءة النصوص والمواقع المشتركة فقط.",
+  },
+  pricesUnavailable: {
+    en: "⏳ Prices are briefly unavailable — try again in a minute.",
+    ar: "⏳ الأسعار غير متاحة مؤقتاً — حاول مرة أخرى بعد دقيقة.",
+  },
+  currencySetWithPrices: {
+    en: "✅ {code} saved — here are today's prices",
+    ar: "✅ تم حفظ {code} — إليك أسعار اليوم",
   },
 } as const;
 

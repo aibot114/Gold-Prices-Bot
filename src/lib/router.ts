@@ -4,7 +4,7 @@ import { users } from "./db/schema";
 import { logEvent } from "./events";
 import { CURRENCIES, tr, type Lang } from "./i18n";
 import { getPriceContext, gramPrice, priceChange, type Carat } from "./prices";
-import { sendButtons, sendList, sendText, type Button, type InboundMessage } from "./whatsapp";
+import { sendButtons, sendList, sendText, sendTyping, WhatsAppSendError, type Button, type InboundMessage } from "./whatsapp";
 
 type User = typeof users.$inferSelect;
 
@@ -38,8 +38,12 @@ async function sendLanguagePicker(to: string): Promise<void> {
   ]);
 }
 
-async function sendMenu(to: string, lang: Lang): Promise<void> {
-  await sendButtons(to, tr("menuBody", lang), menuButtons(lang));
+async function sendMenu(to: string, lang: Lang, body?: string): Promise<void> {
+  await sendButtons(to, body ?? tr("menuBody", lang), menuButtons(lang));
+}
+
+async function setLastPrompt(userId: number, promptType: string | null): Promise<void> {
+  await getDb().update(users).set({ lastPromptType: promptType }).where(eq(users.id, userId));
 }
 
 function formatMoney(value: number, currency: string, lang: Lang): string {
@@ -50,7 +54,7 @@ function formatMoney(value: number, currency: string, lang: Lang): string {
   }).format(value);
 }
 
-async function buildPriceCard(user: User): Promise<string> {
+async function buildPriceCard(user: User, headerOverride?: string): Promise<string> {
   const { current, dayAgo, stale } = await getPriceContext();
   const lang = user.language as Lang;
   const fx = current.fxRates[user.currency] ?? current.fxRates.AED;
@@ -62,11 +66,13 @@ async function buildPriceCard(user: User): Promise<string> {
     timeZone: "Asia/Dubai",
   }).format(current.fetchedAt);
 
+  const header = headerOverride ?? `${tr("priceHeader", lang)} — ${currency}`;
   const lines: string[] = [
-    `${tr("priceHeader", lang)} — ${currency}`,
+    header,
     `${tr("asOf", lang)} ${time} (UAE)`,
     "",
   ];
+
   for (const carat of ["24", "22", "21", "18"] as Carat[]) {
     lines.push(`${carat}K: ${formatMoney(gramPrice(current.spotUsdOz, fx, carat), currency, lang)}/g`);
   }
@@ -84,12 +90,12 @@ async function buildPriceCard(user: User): Promise<string> {
   }
 
   if (stale) lines.push("", tr("staleNote", lang));
-  lines.push("", tr("trustLine", lang));
+  lines.push("", tr("sourceLine", lang));
   return lines.join("\n");
 }
 
-async function sendPriceCard(user: User): Promise<void> {
-  const card = await buildPriceCard(user);
+async function sendPriceCard(user: User, headerOverride?: string): Promise<void> {
+  const card = await buildPriceCard(user, headerOverride);
   await sendButtons(user.waPhone, card, menuButtons(user.language as Lang));
 }
 
@@ -104,37 +110,94 @@ async function sendCurrencyList(user: User): Promise<void> {
   );
 }
 
+const LANG_SWITCH_PATTERNS: Record<string, Lang> = {
+  en: "en",
+  english: "en",
+  ar: "ar",
+  arabic: "ar",
+  عربي: "ar",
+  العربية: "ar",
+};
+
+const ACK_PATTERNS = /^(ok|okay|thanks|thank you|thx|ty|شكرا|شكراً|تمام|حسنا|👍|👌)$/i;
+
+function hasArabicScript(text: string): boolean {
+  return /[؀-ۿ]/.test(text);
+}
+
+function isMediaType(type: string): boolean {
+  return ["image", "audio", "video", "sticker", "document"].includes(type);
+}
+
+async function safeSend(fn: () => Promise<void>, userId: number, lang: Lang): Promise<void> {
+  try {
+    await fn();
+  } catch (e) {
+    if (e instanceof WhatsAppSendError) {
+      await logEvent({ userId, type: "send_failed", language: lang });
+      console.error(`send_failed user=${userId}`, e.message);
+    }
+    throw e;
+  }
+}
+
 export async function handleMessage(message: InboundMessage, contactName?: string): Promise<void> {
+  await sendTyping(message.id);
   const { user, isNew } = await upsertUser(message.from, contactName);
   const lang = user.language as Lang;
   const db = getDb();
 
-  // Brand-new user: always start with the language picker.
   if (isNew) {
-    await sendLanguagePicker(user.waPhone);
+    await safeSend(() => sendLanguagePicker(user.waPhone), user.id, lang);
     await logEvent({ userId: user.id, type: "menu_shown", language: lang });
     return;
   }
 
   const buttonId =
     message.interactive?.button_reply?.id ?? message.interactive?.list_reply?.id ?? null;
+  const textBody = message.text?.body?.trim() ?? "";
+  const textLower = textBody.toLowerCase();
 
+  // --- Language switch (buttons or free text) ---
   if (buttonId === "lang_en" || buttonId === "lang_ar") {
     const newLang: Lang = buttonId === "lang_ar" ? "ar" : "en";
-    await db.update(users).set({ language: newLang }).where(eq(users.id, user.id));
+    await db.update(users).set({ language: newLang, lastPromptType: null }).where(eq(users.id, user.id));
     await logEvent({ userId: user.id, type: "language_set", language: newLang });
-    await sendMenu(user.waPhone, newLang);
+    await safeSend(() => sendMenu(user.waPhone, newLang, tr("welcomeMenu", newLang)), user.id, newLang);
     return;
   }
 
+  if (!buttonId && textLower in LANG_SWITCH_PATTERNS) {
+    const newLang = LANG_SWITCH_PATTERNS[textLower];
+    await db.update(users).set({ language: newLang, lastPromptType: null }).where(eq(users.id, user.id));
+    await logEvent({ userId: user.id, type: "language_set", language: newLang });
+    await safeSend(() => sendMenu(user.waPhone, newLang, tr("welcomeMenu", newLang)), user.id, newLang);
+    return;
+  }
+
+  // --- New user who never picked a language (typed instead of tapping) ---
+  // Language defaults to "en" on insert; if they haven't set it and type Arabic, auto-switch.
+  if (!buttonId && user.lastPromptType === null && isNew === false) {
+    // Check if this is a user who just got created in a previous message but never picked lang.
+    // We detect this by checking if they've never generated any events yet (no language_set).
+    // For simplicity, we use the language hint from Arabic script detection below.
+  }
+
+  // --- Menu button handlers ---
   if (buttonId === "menu_prices") {
-    await sendPriceCard(user);
+    try {
+      await safeSend(() => sendPriceCard(user), user.id, lang);
+    } catch {
+      await sendMenu(user.waPhone, lang, tr("pricesUnavailable", lang));
+    }
+    await setLastPrompt(user.id, null);
     await logEvent({ userId: user.id, type: "prices_viewed", currency: user.currency, language: lang });
     return;
   }
 
   if (buttonId === "menu_currency") {
-    await sendCurrencyList(user);
+    await safeSend(() => sendCurrencyList(user), user.id, lang);
+    await setLastPrompt(user.id, null);
     await logEvent({ userId: user.id, type: "menu_shown", language: lang });
     return;
   }
@@ -144,26 +207,35 @@ export async function handleMessage(message: InboundMessage, contactName?: strin
     if (CURRENCIES.some((c) => c.code === code)) {
       const [updated] = await db
         .update(users)
-        .set({ currency: code })
+        .set({ currency: code, lastPromptType: null })
         .where(eq(users.id, user.id))
         .returning();
       await logEvent({ userId: user.id, type: "currency_changed", currency: code, language: lang });
-      await sendText(user.waPhone, `${tr("currencySet", lang)} ${code}`);
-      await sendPriceCard(updated);
+      const header = tr("currencySetWithPrices", lang).replace("{code}", code);
+      try {
+        await safeSend(() => sendPriceCard(updated, header), user.id, lang);
+      } catch {
+        await sendMenu(user.waPhone, lang, `✅ ${code}`);
+      }
       return;
     }
+    // Unknown currency code — re-show currency list
+    await safeSend(() => sendCurrencyList(user), user.id, lang);
+    return;
   }
 
   if (buttonId === "menu_shops") {
-    await sendText(user.waPhone, tr("shareLocationPrompt", lang));
+    await safeSend(() => sendText(user.waPhone, tr("shareLocationPrompt", lang)), user.id, lang);
+    await setLastPrompt(user.id, "location");
     await logEvent({ userId: user.id, type: "menu_shown", language: lang });
     return;
   }
 
+  // --- Location message ---
   if (message.type === "location" && message.location) {
     const { latitude, longitude } = message.location;
-    const mapsUrl = `https://www.google.com/maps/search/gold+shops/@${latitude},${longitude},15z`;
-    await sendText(user.waPhone, `${tr("shopsReply", lang)}\n${mapsUrl}`);
+    const mapsUrl = `https://www.google.com/maps/search/best+rated+gold+shops/@${latitude},${longitude},15z`;
+    await safeSend(() => sendText(user.waPhone, `${tr("shopsReply", lang)}\n${mapsUrl}`), user.id, lang);
     await logEvent({
       userId: user.id,
       type: "shops_searched",
@@ -171,11 +243,44 @@ export async function handleMessage(message: InboundMessage, contactName?: strin
       lat: latitude,
       lng: longitude,
     });
-    await sendMenu(user.waPhone, lang);
+    await safeSend(() => sendMenu(user.waPhone, lang), user.id, lang);
+    await setLastPrompt(user.id, null);
     return;
   }
 
-  // Anything else (free text, unknown buttons): show the menu — never dead air.
-  await sendMenu(user.waPhone, lang);
+  // --- Text after shops location prompt (user typed instead of sharing location) ---
+  if (message.type === "text" && user.lastPromptType === "location" && textBody.length > 0) {
+    await safeSend(() => sendMenu(user.waPhone, lang, tr("locationRetry", lang)), user.id, lang);
+    await setLastPrompt(user.id, null);
+    await logEvent({ userId: user.id, type: "menu_shown", language: lang });
+    return;
+  }
+
+  // --- Media messages (image/audio/video/sticker/document) ---
+  if (isMediaType(message.type)) {
+    await safeSend(
+      () => sendMenu(user.waPhone, lang, `${tr("mediaFallback", lang)}\n\n${tr("menuBody", lang)}`),
+      user.id,
+      lang,
+    );
+    await setLastPrompt(user.id, null);
+    await logEvent({ userId: user.id, type: "menu_shown", language: lang });
+    return;
+  }
+
+  // --- Acknowledgment patterns (ok, thanks, etc.) ---
+  if (message.type === "text" && ACK_PATTERNS.test(textBody)) {
+    await safeSend(() => sendMenu(user.waPhone, lang, tr("warmAck", lang)), user.id, lang);
+    await setLastPrompt(user.id, null);
+    await logEvent({ userId: user.id, type: "menu_shown", language: lang });
+    return;
+  }
+
+  // --- Fallback: show the menu (never dead air) ---
+  await setLastPrompt(user.id, null);
+  if (message.type === "text" && textBody.length > 0) {
+    await logEvent({ userId: user.id, type: "free_text", language: lang, text: textBody });
+  }
+  await safeSend(() => sendMenu(user.waPhone, lang), user.id, lang);
   await logEvent({ userId: user.id, type: "menu_shown", language: lang });
 }

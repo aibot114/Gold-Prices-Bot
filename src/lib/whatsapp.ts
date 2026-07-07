@@ -17,7 +17,22 @@ export function verifySignature(rawBody: string, signatureHeader: string | null)
   return timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(received, "hex"));
 }
 
-async function send(payload: Record<string, unknown>): Promise<void> {
+export class WhatsAppSendError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly graphCode: number | null,
+    body: string,
+  ) {
+    super(`WhatsApp send failed ${status}: ${body}`);
+    this.name = "WhatsAppSendError";
+  }
+
+  get isTransient(): boolean {
+    return this.status >= 500 || this.status === 429;
+  }
+}
+
+async function sendOnce(payload: Record<string, unknown>): Promise<void> {
   const res = await fetch(apiUrl(), {
     method: "POST",
     headers: {
@@ -28,8 +43,41 @@ async function send(payload: Record<string, unknown>): Promise<void> {
   });
   if (!res.ok) {
     const body = await res.text();
-    console.error(`WhatsApp send failed ${res.status}: ${body}`);
+    let graphCode: number | null = null;
+    try {
+      graphCode = JSON.parse(body)?.error?.code ?? null;
+    } catch {}
+    throw new WhatsAppSendError(res.status, graphCode, body);
   }
+}
+
+async function send(payload: Record<string, unknown>): Promise<void> {
+  try {
+    await sendOnce(payload);
+  } catch (e) {
+    if (e instanceof WhatsAppSendError && e.isTransient) {
+      await new Promise((r) => setTimeout(r, 1000));
+      await sendOnce(payload);
+      return;
+    }
+    throw e;
+  }
+}
+
+export async function sendTyping(messageId: string): Promise<void> {
+  await fetch(apiUrl(), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      status: "read",
+      message_id: messageId,
+      typing_indicator: { type: "text" },
+    }),
+  }).catch(() => {});
 }
 
 export async function sendText(to: string, body: string): Promise<void> {
@@ -80,6 +128,10 @@ export async function sendList(
       },
     },
   });
+}
+
+export async function sendImage(to: string, imageUrl: string, caption: string): Promise<void> {
+  await send({ to, type: "image", image: { link: imageUrl, caption } });
 }
 
 // --- Inbound webhook payload types (the fields we use) ---

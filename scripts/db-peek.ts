@@ -12,7 +12,7 @@ async function main() {
   console.log(
     "EVENTS:",
     JSON.stringify(
-      await sql`SELECT event_type, currency, language, area_lat, area_lng, area_label FROM events ORDER BY id`,
+      await sql`SELECT event_type, currency, language, area_label, area_city, area_country FROM events ORDER BY id`,
     ),
   );
   console.log(

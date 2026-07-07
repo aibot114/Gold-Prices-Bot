@@ -1,6 +1,6 @@
-import { desc, lte } from "drizzle-orm";
+import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { getDb } from "./db";
-import { priceSnapshots } from "./db/schema";
+import { priceSnapshots, settings } from "./db/schema";
 
 export const GRAMS_PER_TROY_OZ = 31.1035;
 
@@ -115,14 +115,118 @@ export async function getPriceContext(): Promise<PriceContext> {
   }
 
   const dayAgoCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const dayAgoFloor = new Date(Date.now() - 36 * 60 * 60 * 1000);
   const [dayAgoRow] = await db
     .select()
     .from(priceSnapshots)
-    .where(lte(priceSnapshots.fetchedAt, dayAgoCutoff))
+    .where(and(lte(priceSnapshots.fetchedAt, dayAgoCutoff), gte(priceSnapshots.fetchedAt, dayAgoFloor)))
     .orderBy(desc(priceSnapshots.fetchedAt))
     .limit(1);
 
   return { current, dayAgo: dayAgoRow ? rowToSnapshot(dayAgoRow) : null, stale };
+}
+
+export async function getCalibration(): Promise<number> {
+  const db = getDb();
+  const [row] = await db.select().from(settings).where(eq(settings.key, "calibration")).limit(1);
+  if (!row) return 0;
+  const val = row.value as { premiumAedPerGram?: number };
+  return val.premiumAedPerGram ?? 0;
+}
+
+export function calibratedGramPrice(
+  spotUsdOz: number,
+  usdToTarget: number,
+  carat: Carat,
+  premiumAedPerGram: number,
+  aedRate: number,
+): number {
+  const base = gramPrice(spotUsdOz, usdToTarget, carat);
+  if (premiumAedPerGram === 0 || aedRate === 0) return base;
+  const premiumInTarget = (premiumAedPerGram / aedRate) * usdToTarget;
+  return base + premiumInTarget * CARAT_RATIOS[carat];
+}
+
+const SITE_CURRENCIES = ["AED", "USD", "INR", "PKR", "EGP", "PHP"] as const;
+export type SiteCurrency = (typeof SITE_CURRENCIES)[number];
+
+export interface DisplayPriceRow {
+  carat: Carat;
+  perGram: number;
+  perOunce: number;
+}
+
+export interface DisplayPrices {
+  currency: SiteCurrency;
+  rows: DisplayPriceRow[];
+  change: PriceChange | null;
+  fetchedAt: Date;
+  stale: boolean;
+}
+
+export interface DisplayPayload {
+  byCurrency: Record<SiteCurrency, DisplayPrices>;
+  availableCurrencies: SiteCurrency[];
+}
+
+export async function getDisplayPrices(): Promise<DisplayPayload> {
+  const [ctx, premium] = await Promise.all([getPriceContext(), getCalibration()]);
+  const { current, dayAgo, stale } = ctx;
+  const aedRate = current.fxRates.AED ?? 3.6725;
+
+  const available: SiteCurrency[] = SITE_CURRENCIES.filter((c) => current.fxRates[c]);
+  const byCurrency = {} as Record<SiteCurrency, DisplayPrices>;
+
+  for (const cur of available) {
+    const fx = current.fxRates[cur];
+    const rows: DisplayPriceRow[] = (["24", "22", "21", "18"] as Carat[]).map((carat) => {
+      const pg = calibratedGramPrice(current.spotUsdOz, fx, carat, premium, aedRate);
+      return { carat, perGram: pg, perOunce: pg * GRAMS_PER_TROY_OZ };
+    });
+    byCurrency[cur] = {
+      currency: cur,
+      rows,
+      change: dayAgo ? priceChange(current, dayAgo, cur) : null,
+      fetchedAt: current.fetchedAt,
+      stale,
+    };
+  }
+
+  return { byCurrency, availableCurrencies: available };
+}
+
+export interface DailyBucket {
+  date: string; // YYYY-MM-DD in Asia/Dubai
+  spotUsdOz: number;
+  fxRates: Record<string, number>;
+  fetchedAt: Date;
+}
+
+export async function getDailyHistory(days: number = 30): Promise<DailyBucket[]> {
+  const db = getDb();
+  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  const rows = await db
+    .select()
+    .from(priceSnapshots)
+    .where(gte(priceSnapshots.fetchedAt, cutoff))
+    .orderBy(desc(priceSnapshots.fetchedAt));
+
+  const buckets = new Map<string, DailyBucket>();
+  for (const row of rows) {
+    const dubaiDate = new Date(row.fetchedAt.getTime() + 4 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    if (!buckets.has(dubaiDate)) {
+      buckets.set(dubaiDate, {
+        date: dubaiDate,
+        spotUsdOz: Number(row.spotUsdOz),
+        fxRates: row.fxRates,
+        fetchedAt: row.fetchedAt,
+      });
+    }
+  }
+
+  return Array.from(buckets.values()).sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export interface PriceChange {

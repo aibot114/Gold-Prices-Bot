@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { processedMessages } from "@/lib/db/schema";
@@ -45,6 +46,14 @@ export async function POST(req: NextRequest) {
       await handleMessage(message, contactName);
     } catch (e) {
       console.error("handleMessage failed", e);
+      // Release dedupe row so Meta's retry can reprocess this message
+      try {
+        await getDb()
+          .delete(processedMessages)
+          .where(eq(processedMessages.waMessageId, message.id));
+      } catch (delErr) {
+        console.error("dedupe row cleanup failed", delErr);
+      }
     }
   }
 

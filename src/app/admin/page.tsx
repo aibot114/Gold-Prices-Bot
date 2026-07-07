@@ -1,8 +1,10 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { verifySessionToken } from "@/lib/admin-auth";
 import { getDb } from "@/lib/db";
+import { settings } from "@/lib/db/schema";
+import { saveCalibration } from "./actions";
 
 export const dynamic = "force-dynamic";
 
@@ -63,7 +65,10 @@ async function getMetrics() {
     `)
   ).rows as unknown as CountRow[];
 
-  return { totals, perDay, topCurrencies, topLanguages, shopsByArea, eventTypes };
+  const [calRow] = await db.select().from(settings).where(eq(settings.key, "calibration")).limit(1);
+  const calibration = (calRow?.value as { premiumAedPerGram?: number })?.premiumAedPerGram ?? 0;
+
+  return { totals, perDay, topCurrencies, topLanguages, shopsByArea, eventTypes, calibration };
 }
 
 function StatCard({ label, value }: { label: string; value: string }) {
@@ -101,17 +106,48 @@ function CountTable({ title, rows }: { title: string; rows: CountRow[] }) {
   );
 }
 
+function CalibrationCard({ current }: { current: number }) {
+  return (
+    <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+      <h2 className="mb-3 font-medium text-zinc-200">Price Calibration</h2>
+      <form action={saveCalibration}>
+        <label className="block text-sm text-zinc-400 mb-1">
+          Premium (AED per gram, applied to all karats)
+        </label>
+        <div className="flex gap-2">
+          <input
+            type="number"
+            name="premiumAedPerGram"
+            step="0.01"
+            defaultValue={current}
+            className="w-32 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-zinc-100"
+          />
+          <button
+            type="submit"
+            className="rounded-lg bg-amber-500 px-4 py-1.5 text-sm font-medium text-zinc-950 hover:bg-amber-400"
+          >
+            Save
+          </button>
+        </div>
+        <p className="mt-2 text-xs text-zinc-500">
+          0 = no adjustment. Positive = raise site/bot prices. Applies live, no redeploy needed.
+        </p>
+      </form>
+    </div>
+  );
+}
+
 export default async function AdminPage() {
   const cookieStore = await cookies();
   if (!verifySessionToken(cookieStore.get("admin_session")?.value)) {
     redirect("/admin/login");
   }
 
-  const { totals, perDay, topCurrencies, topLanguages, shopsByArea, eventTypes } =
+  const { totals, perDay, topCurrencies, topLanguages, shopsByArea, eventTypes, calibration } =
     await getMetrics();
 
   return (
-    <main className="min-h-screen bg-zinc-950 p-6 text-zinc-100">
+    <main dir="ltr" lang="en" className="min-h-screen bg-zinc-950 p-6 text-zinc-100">
       <div className="mx-auto max-w-5xl space-y-6">
         <h1 className="text-2xl font-semibold">🥇 Gold Bot — Insights</h1>
 
@@ -121,6 +157,8 @@ export default async function AdminPage() {
           <StatCard label="Active today" value={totals.active_today} />
           <StatCard label="Messages today" value={totals.events_today} />
         </div>
+
+        <CalibrationCard current={calibration} />
 
         <div className="grid gap-4 md:grid-cols-2">
           <CountTable title="Activity — last 14 days" rows={perDay} />
