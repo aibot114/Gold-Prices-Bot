@@ -29,6 +29,42 @@
   }
 }
 
+/* Desktop hero layout — price column + chart column, same DOM/tab order as
+   mobile. Only activates at lg; below that the section is a normal stacked
+   flow (no grid), matching the existing mobile markup exactly. */
+@media (min-width: 1024px) {
+  .hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    column-gap: 2.5rem;
+    align-items: start;
+    grid-template-areas:
+      "kicker chart"
+      "source chart"
+      "price chart"
+      "delta chart"
+      "karats chart"
+      "time chart"
+      "cta chart";
+  }
+  .hero-grid > .area-kicker { grid-area: kicker; }
+  .hero-grid > .area-source { grid-area: source; }
+  .hero-grid > .area-price { grid-area: price; }
+  .hero-grid > .area-delta { grid-area: delta; }
+  .hero-grid > .area-karats { grid-area: karats; align-self: center; }
+  .hero-grid > .area-time { grid-area: time; }
+  .hero-grid > .area-cta { grid-area: cta; }
+  .hero-grid > .area-chart { grid-area: chart; align-self: center; }
+}
+
+/* Arabic body-copy readability (WEBSITES wiki RTL rule): generous line-height
+   for wrapping sentence text; Arabic script never gets letter-spacing since it
+   breaks letter joining. Scoped to [dir="rtl"] so English is untouched. */
+[dir="rtl"] .ar-body-text {
+  line-height: 1.85;
+  letter-spacing: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

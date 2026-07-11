@@ -143,6 +143,79 @@ land same pass since they're cheap; 🟢 defer. Verified live against dev server
 - [ ] Leftover template SVGs in `public/` (`next.svg`, `vercel.svg`, etc.); privacy
       policy text only covers the bot, not the website; no `x-default` hreflang.
 
+## Design 360 review (in progress — 2026-07-11)
+Full design + OG review. Direction agreed with owner: site's #1 job = glanceable
+price utility for **jewelry buyers**; **Dubai retail** is the brand's default price
+(site AND OG); desktop = two-column dashboard; mobile = moderate declutter.
+Also applying the WEBSITES Obsidian wiki's Arabic/RTL rules (Latin numerals,
+line-height 1.85, letter-spacing 0). Sequenced ①→②→③, stop-and-verify each.
+
+- **[① ✅ 2026-07-11] OG card synced + RTL fixed.** Rebuilt
+  `src/app/api/og/price-card/route.tsx`. Now defaults to Dubai retail (matches the
+  page; spot fallback if scrape stale) via `getPriceContext` → `getDisplayPrices` +
+  `getDubaiRetailDisplayPrices`, calibrated sparkline. Karat pill = charcoal `#1C1917`
+  + gold `#E6C34A` (site's active-state identity). Latin numerals (`عيار 24`, was
+  `عيار ٢٤` — violated wiki Arabic rule #1). `direction: rtl` on all Arabic text nodes.
+  Source attribution line added (`أسعار دبي · سنشري جولد`). Buyer-framed semantic delta
+  (down=green, up=red, ▲▼) — only shows in spot-fallback (retail has no day history yet,
+  matches site). Verified: rendered AR+EN locally, both read correctly, price 496.50 AED
+  matches the site's default exactly. Open Q for owner: whether to show a global-market
+  delta on the card even in retail mode. Next: ② mobile hero declutter.
+
+- **[② ✅ 2026-07-11] Mobile hero decluttered.** `SiteContent.tsx` + both pages.
+  Removed the two stat cards (avg30 + cheapest) → **removed the whole `computeStats`/
+  `stats` pipeline** from both pages and the `stats` prop. `src/lib/site-stats.ts` is now
+  ORPHANED (no remaining importers) — left on disk, flagged for deletion, not removed
+  unprompted. Chart is now self-contained + 30-day-consistent: timeframe label
+  ("آخر 30 يوم" / "Last 30 days") + min–max range ticks, and the **lowest bar is
+  highlighted green with a dot + "أدنى سعر"/"Lowest" in its tap tooltip** (folds the old
+  cheapest-day card into the chart). **Unified color to buyer framing everywhere**
+  (up=red, down=green) — the delta badge previously used up=green, now matches the OG.
+  Source toggle gained a one-line plain-language hint (spot vs retail). **Retail now
+  shows a "since yesterday" delta** by reusing the spot day-change % (retail has no
+  stored history; the daily % move is a single market fact — approximation noted).
+  h1 bumped to 17px bold ink (was 15px semibold grey — weakest text on the page).
+  Verified: typecheck clean, 20/20 tests green, AR+EN rendered in browser. Next:
+  ③ desktop two-column layout.
+
+- **[③ ✅ 2026-07-11] Desktop two-column dashboard.** `SiteContent.tsx` +
+  `globals.css`. Main container widens `lg:max-w-5xl`. Hero card becomes a CSS
+  Grid at `lg:` only (`.hero-grid` + `.area-*` classes in globals.css, named
+  `grid-template-areas`) — **DOM/tab order is untouched**, only the `lg:`
+  media query rearranges it visually into price-column-left / chart-column-right,
+  so screen-reader and keyboard order stay identical to mobile. Below 1024px
+  it's a plain stacked flow exactly as before (no grid applied) — verified by
+  screenshotting mobile AR after the change, pixel-identical to the ② output.
+  FAQ becomes `lg:grid-cols-2`. **Currency picker**: extracted the shared
+  currency/unit buttons into one `currencyOptions` JSX fragment (no duplicated
+  markup) rendered inside two shells — the existing mobile bottom sheet
+  (`lg:hidden`) and a new desktop popover anchored under the chip
+  (`hidden lg:block`, positioned with the logical `end-0` property so it
+  mirrors correctly in RTL — ties into the wiki's CSS-logical-properties rule).
+  An invisible `lg:block` click-catcher closes the popover on an outside click.
+  Verified with Playwright: desktop AR+EN screenshots (chart/labels mirror
+  correctly RTL→LTR), popover open/select-closes/outside-click-closes all
+  confirmed programmatically, typecheck clean, 20/20 tests green.
+  All three ①②③ steps done. Next: apply remaining wiki Arabic/RTL rules
+  (Latin numerals audit, line-height/letter-spacing in globals.css), then
+  write the pattern back to the WEBSITES Obsidian wiki.
+
+- **[Wiki RTL rules audit ✅ 2026-07-11] Latin numerals / line-height / letter-spacing.**
+  Latin numerals: already compliant everywhere (`Intl.NumberFormat("en-US", …)` for
+  prices, `-u-nu-latn` locale for Arabic dates; no hardcoded Arabic-Indic digits in
+  `src/`). Letter-spacing: already compliant — the only two `tracking-tight` uses are
+  on the `gold24price` Latin wordmark and hero price digits, never on Arabic script.
+  Line-height: only real gap. Added `.ar-body-text` rule in `globals.css` scoped to
+  `[dir="rtl"]` (line-height 1.85, letter-spacing 0), applied to the two genuine
+  sentence-length body-copy elements — FAQ answers and footer attribution/disclaimer
+  — leaving short single-line UI labels untouched (English unaffected, no JSX
+  duplication needed since it keys off the existing `dir` attribute). Verified via
+  Playwright screenshot: FAQ answer wraps with comfortable spacing, no overlap.
+  Typecheck clean, 20/20 tests green. Obsidian wiki write-back still pending
+  (couldn't locate/read the vault this session — parent directory listing was
+  blocked by macOS file permissions; owner may need to grant Full Disk Access or
+  point to the vault path directly).
+
 ### Other pending items
 - **Create WhatsApp Channel** from Gold24Price business identity, update `NEXT_PUBLIC_CHANNEL_URL` env var.
 - **Manual testing**: Lighthouse mobile, real WhatsApp share preview, daily-pack DM end-to-end.

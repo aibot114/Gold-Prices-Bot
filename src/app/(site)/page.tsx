@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { getDisplayPrices, getDailyHistory, getCalibration, getDubaiRetailDisplayPrices, getPriceContext } from "@/lib/prices";
-import { computeStats } from "@/lib/site-stats";
 import SiteContent from "./SiteContent";
 
 export const revalidate = 300;
@@ -43,8 +42,6 @@ export default async function ArabicPage() {
     getDubaiRetailDisplayPrices(ctx.current.fxRates),
   ]);
 
-  const { stats } = computeStats(payload, history, premium, "ar");
-
   const historyPoints = history.map((b) => ({
     date: b.date,
     spotUsdOz: b.spotUsdOz,
@@ -74,6 +71,8 @@ export default async function ArabicPage() {
     sourceLabel: "مصدر السعر",
     sourceSpot: "العالمي",
     sourceRetail: "دبي",
+    sourceSpotHint: "السعر العالمي الفوري (XAU/USD) محوّلاً بالدرهم.",
+    sourceRetailHint: "أسعار محلات دبي، شاملة هامش التجزئة والمصنعية.",
     sourceRetailAttribution: "أسعار التجزئة — سنشري جولد",
     disclaimer: "الأسعار استرشادية فقط. لا ننشر توصيات استثمارية.",
     privacy: "سياسة الخصوصية",
@@ -81,8 +80,8 @@ export default async function ArabicPage() {
     langToggle: "EN",
     langHref: "/en",
     shareLabel: "مشاركة",
-    avg30Label: "مقابل متوسط 30 يوم",
-    cheapestLabel: "أرخص يوم في آخر ٧ أيام",
+    trendLabel: "آخر 30 يوم",
+    lowLabel: "أدنى سعر",
   };
 
   const carats = [
@@ -142,7 +141,6 @@ export default async function ArabicPage() {
         payload={payload}
         retailPayload={retailPayload}
         strings={strings}
-        stats={stats}
         history={historyPoints}
         premium={premium}
         lang="ar"

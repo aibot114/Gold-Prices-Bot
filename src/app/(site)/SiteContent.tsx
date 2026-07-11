@@ -27,6 +27,8 @@ interface SiteStrings {
   sourceLabel: string;
   sourceSpot: string;
   sourceRetail: string;
+  sourceSpotHint: string;
+  sourceRetailHint: string;
   sourceRetailAttribution: string;
   disclaimer: string;
   privacy: string;
@@ -34,14 +36,8 @@ interface SiteStrings {
   langToggle: string;
   langHref: string;
   shareLabel: string;
-  avg30Label: string;
-  cheapestLabel: string;
-}
-
-interface Stats {
-  avg30Pct: number | null;
-  cheapestDay: string | null;
-  cheapestDayPrice: number | null;
+  trendLabel: string;
+  lowLabel: string;
 }
 
 interface NormalizedView {
@@ -68,7 +64,6 @@ interface SiteContentProps {
   payload: DisplayPayload;
   retailPayload: RetailDisplayPayload | null;
   strings: SiteStrings;
-  stats: Stats;
   history: HistoryPoint[];
   premium: number;
   lang: "ar" | "en";
@@ -81,6 +76,13 @@ function formatPrice(value: number): string {
   return new Intl.NumberFormat("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function formatPriceShort(value: number): string {
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
   }).format(value);
 }
 
@@ -103,11 +105,14 @@ function formatSparkDate(date: string, lang: string): string {
 
 function Sparkline({
   points,
+  lowIndex,
+  lowLabel,
   lang,
   currency,
 }: {
   points: SparkPoint[];
-  up: boolean | null;
+  lowIndex: number;
+  lowLabel: string;
   lang: string;
   currency: string;
 }) {
@@ -118,6 +123,7 @@ function Sparkline({
   const max = Math.max(...prices);
   const range = max - min || 1;
   const GOLD = "#C9A227";
+  const lastIndex = points.length - 1;
 
   return (
     <div
@@ -129,22 +135,31 @@ function Sparkline({
         const pct = ((p.price - min) / range) * 100;
         const h = Math.max(8, pct * 0.85 + 8);
         const isActive = active === i;
+        const isLow = i === lowIndex;
+        const isLast = i === lastIndex;
+        const emphasized = isActive || isLast || isLow;
         return (
           <div
             key={i}
             className="relative flex-1 rounded-[3px] cursor-pointer transition-opacity duration-150"
             style={{
               height: `${h}%`,
-              backgroundColor: GOLD,
-              opacity: isActive ? 1 : i === points.length - 1 ? 1 : 0.45,
+              backgroundColor: isLow ? "#15803D" : GOLD,
+              opacity: emphasized ? 1 : 0.4,
             }}
             onMouseEnter={() => setActive(i)}
             onClick={() => setActive(active === i ? null : i)}
           >
+            {isLow && !isActive && (
+              <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 h-1.5 w-1.5 rounded-full bg-[#15803D]" />
+            )}
             {isActive && (
-              <div
-                className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 pointer-events-none z-10 whitespace-nowrap rounded-lg bg-[#1C1917] px-2.5 py-1.5 text-xs text-white shadow-lg"
-              >
+              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 pointer-events-none z-10 whitespace-nowrap rounded-lg bg-[#1C1917] px-2.5 py-1.5 text-xs text-white shadow-lg">
+                {isLow && (
+                  <span className="mb-0.5 block text-[10px] font-semibold text-[#4ADE80]">
+                    {lowLabel}
+                  </span>
+                )}
                 <span className="font-bold tabular-nums">{formatPrice(p.price)}</span>
                 <span className="text-white/60"> {currency}</span>
                 <br />
@@ -163,7 +178,6 @@ export default function SiteContent({
   payload,
   retailPayload,
   strings,
-  stats,
   history,
   premium,
   lang,
@@ -192,6 +206,8 @@ export default function SiteContent({
   const sparkCarat: Carat = activeKarat === "14" ? "24" : (activeKarat as Carat);
 
   const view = useMemo<NormalizedView>(() => {
+    const spotChange =
+      (payload.byCurrency[currency] ?? payload.byCurrency.AED)?.change ?? null;
     if (source === "dubai-retail" && retailPayload) {
       const rd = retailPayload.byCurrency[currency] ?? retailPayload.byCurrency.AED;
       return {
@@ -200,7 +216,9 @@ export default function SiteContent({
         timestamp: retailPayload.sourceUpdatedAt,
         isStale: Date.now() - new Date(retailPayload.scrapedAt).getTime() > 2 * 60 * 60 * 1000,
         attribution: strings.sourceRetailAttribution,
-        change: null,
+        // Retail has no stored day history; the daily % move tracks the global
+        // market, so we reuse the spot day-change for the "since yesterday" badge.
+        change: spotChange,
       };
     }
     const sd = payload.byCurrency[currency] ?? payload.byCurrency.AED;
@@ -225,6 +243,19 @@ export default function SiteContent({
     });
   }, [history, currency, sparkCarat, premium]);
 
+  const { sparkMin, sparkMax, lowIndex } = useMemo(() => {
+    if (sparkline.length < 2) return { sparkMin: 0, sparkMax: 0, lowIndex: -1 };
+    let lo = 0;
+    for (let i = 1; i < sparkline.length; i++) {
+      if (sparkline[i].price < sparkline[lo].price) lo = i;
+    }
+    return {
+      sparkMin: sparkline[lo].price,
+      sparkMax: Math.max(...sparkline.map((p) => p.price)),
+      lowIndex: lo,
+    };
+  }, [sparkline]);
+
   const activeRow = view.rows.find((r) => r.karat === activeKarat) ?? view.rows[0];
   const displayPrice = unit === "gram" ? activeRow.perGram : activeRow.perOunce;
   const unitLabel = unit === "gram" ? strings.unitGram : strings.unitOunce;
@@ -232,6 +263,8 @@ export default function SiteContent({
   const channelUrl = process.env.NEXT_PUBLIC_CHANNEL_URL ?? botUrl;
   const changeUp = view.change ? view.change.pct >= 0 : null;
   const hasChange = view.change && Math.abs(view.change.pct) >= 0.01;
+  const sourceHint =
+    source === "dubai-retail" ? strings.sourceRetailHint : strings.sourceSpotHint;
 
   async function handleShare() {
     track("share_click", { lang, currency, carat: activeKarat });
@@ -249,8 +282,48 @@ export default function SiteContent({
     }
   }
 
+  const currencyOptions = (
+    <>
+      <div className="mb-5 grid grid-cols-3 gap-2.5">
+        {payload.availableCurrencies.map((c) => (
+          <button
+            key={c}
+            onClick={() => {
+              setCurrency(c);
+              setShowCurrencySheet(false);
+            }}
+            aria-pressed={c === currency}
+            className={`cursor-pointer rounded-xl border px-3 py-3 text-sm font-semibold tabular-nums transition-colors ${FOCUS} ${
+              c === currency
+                ? "border-[#1C1917] bg-[#1C1917] text-[#E6C34A]"
+                : "border-[#E7E0D0] bg-white text-[#57534E] hover:border-[#A16207]"
+            }`}
+          >
+            {c}
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-2.5">
+        {(["gram", "ounce"] as const).map((u) => (
+          <button
+            key={u}
+            onClick={() => setUnit(u)}
+            aria-pressed={unit === u}
+            className={`cursor-pointer rounded-xl border px-4 py-3 text-sm font-semibold transition-colors ${FOCUS} ${
+              unit === u
+                ? "border-[#1C1917] bg-[#1C1917] text-[#E6C34A]"
+                : "border-[#E7E0D0] bg-white text-[#57534E] hover:border-[#A16207]"
+            }`}
+          >
+            {u === "gram" ? strings.unitGram : strings.unitOunce}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+
   return (
-    <main className="mx-auto max-w-md px-4 pb-14 sm:px-6">
+    <main className="mx-auto max-w-md px-4 pb-14 sm:px-6 lg:max-w-5xl lg:px-8">
       {/* Header */}
       <header className="flex items-center justify-between py-5">
         <div className="flex items-center gap-2.5">
@@ -273,65 +346,96 @@ export default function SiteContent({
         </a>
       </header>
 
+      {/* Desktop popover backdrop — invisible click-catcher, mobile uses its own visible backdrop */}
+      {showCurrencySheet && (
+        <div
+          className="fixed inset-0 z-40 hidden lg:block"
+          onClick={() => setShowCurrencySheet(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* Hero Card */}
-      <section className="rounded-3xl border border-[#EFE9DA] bg-white p-6 shadow-[0_2px_16px_rgba(28,25,23,0.05)]">
+      <section className="hero-grid rounded-3xl border border-[#EFE9DA] bg-white p-6 shadow-[0_2px_16px_rgba(28,25,23,0.05)]">
         {/* Kicker (h1) + currency chip */}
-        <div className="flex items-start justify-between gap-3">
-          <h1 className="text-[15px] font-semibold leading-snug text-[#57534E]">
+        <div className="area-kicker flex items-start justify-between gap-3">
+          <h1 className="text-[17px] font-bold leading-snug text-[#1C1917]">
             {strings.kicker}
           </h1>
-          <button
-            onClick={() => setShowCurrencySheet(true)}
-            className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-[#E4DAC2] bg-[#F8F3E7] px-3.5 py-2 text-sm font-semibold text-[#57534E] shadow-sm transition-colors hover:border-[#A16207] hover:text-[#1C1917] active:bg-[#F2EAD6] ${FOCUS}`}
-            aria-haspopup="dialog"
-            aria-expanded={showCurrencySheet}
-          >
-            <span className="tabular-nums">{currency}</span>
-            <span className="text-[#B8AC8C]">·</span>
-            <span>{unitLabel}</span>
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              className="text-[#A79A78]"
+          <div className="relative shrink-0">
+            <button
+              onClick={() => setShowCurrencySheet(true)}
+              className={`flex cursor-pointer items-center gap-1.5 rounded-full border border-[#E4DAC2] bg-[#F8F3E7] px-3.5 py-2 text-sm font-semibold text-[#57534E] shadow-sm transition-colors hover:border-[#A16207] hover:text-[#1C1917] active:bg-[#F2EAD6] ${FOCUS}`}
+              aria-haspopup="dialog"
+              aria-expanded={showCurrencySheet}
             >
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
-          </button>
+              <span className="tabular-nums">{currency}</span>
+              <span className="text-[#B8AC8C]">·</span>
+              <span>{unitLabel}</span>
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                className="text-[#A79A78]"
+              >
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+
+            {/* Desktop popover — mobile uses the bottom sheet instead */}
+            {showCurrencySheet && (
+              <div
+                className="hidden lg:block absolute end-0 top-full z-50 mt-2 w-72 rounded-2xl border border-[#E7E0D0] bg-white p-5 shadow-xl animate-[fade-up_0.15s_ease-out]"
+                role="dialog"
+                aria-label={strings.currencyLabel}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <p className="mb-3 text-sm font-semibold text-[#57534E]">
+                  {strings.currencyLabel}
+                </p>
+                {currencyOptions}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Source selector — only when retail data is available */}
         {retailPayload && (
-          <div className="mt-3 flex items-center gap-2">
-            <span className="text-[11px] font-medium text-[#A79A78]">
-              {strings.sourceLabel}
-            </span>
-            <div className="flex rounded-full border border-[#E4DAC2] bg-[#F8F3E7] p-0.5">
-              {([
-                { value: "spot" as PriceSource, label: strings.sourceSpot },
-                { value: "dubai-retail" as PriceSource, label: strings.sourceRetail },
-              ]).map((opt) => (
-                <button
-                  key={opt.value}
-                  onClick={() => handleSourceChange(opt.value)}
-                  className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
-                    source === opt.value
-                      ? "bg-[#1C1917] text-[#E6C34A] shadow-sm"
-                      : "text-[#78716C] hover:text-[#57534E]"
-                  } ${FOCUS}`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+          <div className="area-source mt-3">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-medium text-[#A79A78]">
+                {strings.sourceLabel}
+              </span>
+              <div className="flex rounded-full border border-[#E4DAC2] bg-[#F8F3E7] p-0.5">
+                {([
+                  { value: "spot" as PriceSource, label: strings.sourceSpot },
+                  { value: "dubai-retail" as PriceSource, label: strings.sourceRetail },
+                ]).map((opt) => (
+                  <button
+                    key={opt.value}
+                    onClick={() => handleSourceChange(opt.value)}
+                    className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                      source === opt.value
+                        ? "bg-[#1C1917] text-[#E6C34A] shadow-sm"
+                        : "text-[#78716C] hover:text-[#57534E]"
+                    } ${FOCUS}`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
+            <p className="mt-1.5 text-[11px] leading-snug text-[#A79A78]">
+              {sourceHint}
+            </p>
           </div>
         )}
 
         {/* Price */}
-        <div className="mt-4 flex items-baseline gap-2">
+        <div className="area-price mt-4 flex items-baseline gap-2">
           <span
             key={`${currency}-${activeKarat}-${unit}`}
             className="text-[clamp(3rem,15vw,4rem)] font-bold leading-none tracking-tight text-[#1C1917] tabular-nums animate-[fade-in_0.22s_ease-out]"
@@ -342,7 +446,7 @@ export default function SiteContent({
         </div>
 
         {/* Sub-line + delta */}
-        <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <div className="area-delta mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
           <p className="text-sm text-[#78716C]">
             {lang === "ar"
               ? `للـ${unitLabel} · عيار ${activeKarat}`
@@ -352,8 +456,8 @@ export default function SiteContent({
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
                 changeUp
-                  ? "bg-[#DCFCE7] text-[#15803D]"
-                  : "bg-[#FEE4E2] text-[#B42318]"
+                  ? "bg-[#FEE4E2] text-[#B42318]"
+                  : "bg-[#DCFCE7] text-[#15803D]"
               }`}
             >
               {changeUp ? "▲" : "▼"} {changeUp ? "+" : ""}
@@ -362,17 +466,29 @@ export default function SiteContent({
           )}
         </div>
 
-        {/* Sparkline */}
+        {/* Sparkline with timeframe + range labels */}
         {sparkline.length >= 2 && (
-          <div className="mt-4">
-            <Sparkline points={sparkline} up={changeUp} lang={lang} currency={currency} />
+          <div className="area-chart mt-4 lg:mt-0">
+            <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-[#A79A78]">
+              <span>{strings.trendLabel}</span>
+              <span className="tabular-nums" dir="ltr">
+                {formatPriceShort(sparkMin)}–{formatPriceShort(sparkMax)} {currency}
+              </span>
+            </div>
+            <Sparkline
+              points={sparkline}
+              lowIndex={lowIndex}
+              lowLabel={strings.lowLabel}
+              lang={lang}
+              currency={currency}
+            />
           </div>
         )}
 
         {/* Karat selector */}
         <nav
           aria-label={strings.carat}
-          className="mt-5 flex justify-center gap-3"
+          className="area-karats mt-5 flex justify-center gap-3"
         >
           {view.karats.map((k) => {
             const isActive = k === activeKarat;
@@ -399,7 +515,7 @@ export default function SiteContent({
         </nav>
 
         {/* Timestamp */}
-        <div className="mt-5 flex items-center justify-center gap-1.5 text-xs text-[#78716C]">
+        <div className="area-time mt-5 flex items-center justify-center gap-1.5 text-xs text-[#78716C]">
           <span
             className={`h-1.5 w-1.5 rounded-full ${
               view.isStale ? "bg-[#B8AC8C]" : "bg-[#15803D]"
@@ -413,80 +529,47 @@ export default function SiteContent({
         </div>
 
         {/* CTA row */}
-        <div className="mt-5 flex gap-2.5">
-          <a
-            href={channelUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => track("whatsapp_channel_click", { lang })}
-            className={`flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-[#25D366] text-base font-semibold text-[#06301B] transition-transform hover:brightness-[1.03] active:scale-[0.99] ${FOCUS}`}
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347z" />
-              <path d="M12 2C6.477 2 2 6.477 2 12c0 1.89.525 3.66 1.438 5.168L2 22l4.832-1.438A9.955 9.955 0 0012 22c5.523 0 10-4.477 10-10S17.523 2 12 2zm0 18a7.96 7.96 0 01-4.11-1.14l-.29-.174-3.01.79.8-2.93-.19-.3A7.96 7.96 0 014 12c0-4.411 3.589-8 8-8s8 3.589 8 8-3.589 8-8 8z" />
-            </svg>
-            {strings.ctaText}
-          </a>
-          <button
-            onClick={handleShare}
-            className={`flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-[#E7E0D0] bg-white text-[#57534E] transition-colors hover:border-[#A16207] hover:text-[#1C1917] active:bg-[#F8F3E7] ${FOCUS}`}
-            aria-label={strings.shareLabel}
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+        <div className="area-cta mt-5">
+          <div className="flex gap-2.5">
+            <a
+              href={channelUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => track("whatsapp_channel_click", { lang })}
+              className={`flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-[#25D366] text-base font-semibold text-[#06301B] transition-transform hover:brightness-[1.03] active:scale-[0.99] ${FOCUS}`}
             >
-              <path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8" />
-              <polyline points="16 6 12 2 8 6" />
-              <line x1="12" y1="2" x2="12" y2="15" />
-            </svg>
-          </button>
-        </div>
-        <p className="mt-2 text-center text-xs text-[#78716C]">
-          {strings.ctaSubtext}
-        </p>
-      </section>
-
-      {/* Context strip */}
-      {(stats.avg30Pct !== null || stats.cheapestDay !== null) && (
-        <div className="mt-4 grid grid-cols-2 gap-3">
-          {stats.avg30Pct !== null && (
-            <div className="rounded-2xl border border-[#EFE9DA] bg-white p-4">
-              <p className="text-xs text-[#78716C]">{strings.avg30Label}</p>
-              <p
-                className={`mt-1.5 text-xl font-bold tabular-nums ${
-                  stats.avg30Pct < 0
-                    ? "text-[#15803D]"
-                    : stats.avg30Pct > 0
-                      ? "text-[#B42318]"
-                      : "text-[#1C1917]"
-                }`}
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347z" />
+                <path d="M12 2C6.477 2 2 6.477 2 12c0 1.89.525 3.66 1.438 5.168L2 22l4.832-1.438A9.955 9.955 0 0012 22c5.523 0 10-4.477 10-10S17.523 2 12 2zm0 18a7.96 7.96 0 01-4.11-1.14l-.29-.174-3.01.79.8-2.93-.19-.3A7.96 7.96 0 014 12c0-4.411 3.589-8 8-8s8 3.589 8 8-3.589 8-8 8z" />
+              </svg>
+              {strings.ctaText}
+            </a>
+            <button
+              onClick={handleShare}
+              className={`flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-2xl border border-[#E7E0D0] bg-white text-[#57534E] transition-colors hover:border-[#A16207] hover:text-[#1C1917] active:bg-[#F8F3E7] ${FOCUS}`}
+              aria-label={strings.shareLabel}
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
               >
-                {stats.avg30Pct > 0 ? "+" : ""}
-                {stats.avg30Pct.toFixed(1)}%
-              </p>
-            </div>
-          )}
-          {stats.cheapestDay !== null && stats.cheapestDayPrice !== null && (
-            <div className="rounded-2xl border border-[#EFE9DA] bg-white p-4">
-              <p className="text-xs text-[#78716C]">{strings.cheapestLabel}</p>
-              <p className="mt-1.5 text-xl font-bold text-[#1C1917] tabular-nums">
-                {formatPrice(stats.cheapestDayPrice)}{" "}
-                <span className="text-xs font-medium text-[#78716C]">AED</span>
-              </p>
-              <p className="mt-0.5 text-[11px] text-[#A79A78]">
-                {stats.cheapestDay}
-              </p>
-            </div>
-          )}
+                <path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8" />
+                <polyline points="16 6 12 2 8 6" />
+                <line x1="12" y1="2" x2="12" y2="15" />
+              </svg>
+            </button>
+          </div>
+          <p className="mt-2 text-center text-xs text-[#78716C]">
+            {strings.ctaSubtext}
+          </p>
         </div>
-      )}
+      </section>
 
       {/* Bot row */}
       <p className="mt-6 text-center text-sm text-[#78716C]">
@@ -507,7 +590,7 @@ export default function SiteContent({
         <h2 className="mb-3 text-lg font-bold text-[#1C1917]">
           {strings.faqTitle}
         </h2>
-        <div className="space-y-2.5">
+        <div className="space-y-2.5 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
           {strings.faqs.map((faq, i) => {
             const open = faqOpen === i;
             return (
@@ -540,7 +623,7 @@ export default function SiteContent({
                   style={{ gridTemplateRows: open ? "1fr" : "0fr" }}
                 >
                   <div className="overflow-hidden">
-                    <p className="px-4 pb-4 text-sm leading-relaxed text-[#57534E]">
+                    <p className="ar-body-text px-4 pb-4 text-sm leading-relaxed text-[#57534E]">
                       {faq.a}
                     </p>
                   </div>
@@ -553,8 +636,8 @@ export default function SiteContent({
 
       {/* Footer */}
       <footer className="mt-9 space-y-1.5 border-t border-[#EFE9DA] pt-5 text-center text-xs text-[#78716C]">
-        <p>{view.attribution}</p>
-        <p>{strings.disclaimer}</p>
+        <p className="ar-body-text">{view.attribution}</p>
+        <p className="ar-body-text">{strings.disclaimer}</p>
         <a
           href="/privacy"
           className={`inline-block rounded font-medium text-[#A16207] underline underline-offset-2 hover:text-[#855107] ${FOCUS}`}
@@ -563,10 +646,10 @@ export default function SiteContent({
         </a>
       </footer>
 
-      {/* Currency bottom sheet */}
+      {/* Currency bottom sheet — mobile only; desktop uses the popover above */}
       {showCurrencySheet && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 animate-[fade-in_0.2s_ease-out]"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 animate-[fade-in_0.2s_ease-out] lg:hidden"
           onClick={() => setShowCurrencySheet(false)}
           role="dialog"
           aria-modal="true"
@@ -580,41 +663,7 @@ export default function SiteContent({
             <p className="mb-3 text-sm font-semibold text-[#57534E]">
               {strings.currencyLabel}
             </p>
-            <div className="mb-5 grid grid-cols-3 gap-2.5">
-              {payload.availableCurrencies.map((c) => (
-                <button
-                  key={c}
-                  onClick={() => {
-                    setCurrency(c);
-                    setShowCurrencySheet(false);
-                  }}
-                  aria-pressed={c === currency}
-                  className={`cursor-pointer rounded-xl border px-3 py-3 text-sm font-semibold tabular-nums transition-colors ${FOCUS} ${
-                    c === currency
-                      ? "border-[#1C1917] bg-[#1C1917] text-[#E6C34A]"
-                      : "border-[#E7E0D0] bg-white text-[#57534E] hover:border-[#A16207]"
-                  }`}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              {(["gram", "ounce"] as const).map((u) => (
-                <button
-                  key={u}
-                  onClick={() => setUnit(u)}
-                  aria-pressed={unit === u}
-                  className={`cursor-pointer rounded-xl border px-4 py-3 text-sm font-semibold transition-colors ${FOCUS} ${
-                    unit === u
-                      ? "border-[#1C1917] bg-[#1C1917] text-[#E6C34A]"
-                      : "border-[#E7E0D0] bg-white text-[#57534E] hover:border-[#A16207]"
-                  }`}
-                >
-                  {u === "gram" ? strings.unitGram : strings.unitOunce}
-                </button>
-              ))}
-            </div>
+            {currencyOptions}
           </div>
         </div>
       )}

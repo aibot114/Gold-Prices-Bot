@@ -1,5 +1,4 @@
 import { getDisplayPrices, getDailyHistory, getCalibration, getDubaiRetailDisplayPrices, getPriceContext } from "@/lib/prices";
-import { computeStats } from "@/lib/site-stats";
 import SiteContent from "../SiteContent";
 
 export const revalidate = 300;
@@ -36,8 +35,6 @@ export default async function EnglishPage() {
     getDubaiRetailDisplayPrices(ctx.current.fxRates),
   ]);
 
-  const { stats } = computeStats(payload, history, premium, "en");
-
   const historyPoints = history.map((b) => ({
     date: b.date,
     spotUsdOz: b.spotUsdOz,
@@ -67,6 +64,8 @@ export default async function EnglishPage() {
     sourceLabel: "Source",
     sourceSpot: "Spot",
     sourceRetail: "Dubai",
+    sourceSpotHint: "Live global spot price (XAU/USD), converted to your currency.",
+    sourceRetailHint: "Dubai shop prices, including retail margin and making.",
     sourceRetailAttribution: "Retail prices — Century Gold",
     disclaimer: "Prices are for reference only. We don't publish investment recommendations.",
     privacy: "Privacy Policy",
@@ -74,8 +73,8 @@ export default async function EnglishPage() {
     langToggle: "عربي",
     langHref: "/",
     shareLabel: "Share",
-    avg30Label: "vs. 30-day average",
-    cheapestLabel: "Cheapest in the last 7 days",
+    trendLabel: "Last 30 days",
+    lowLabel: "Lowest",
   };
 
   const carats = [
@@ -135,7 +134,6 @@ export default async function EnglishPage() {
         payload={payload}
         retailPayload={retailPayload}
         strings={strings}
-        stats={stats}
         history={historyPoints}
         premium={premium}
         lang="en"
