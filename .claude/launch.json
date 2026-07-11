@@ -4,7 +4,7 @@
     {
       "name": "gold-web",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["node_modules/.bin/next", "dev"],
+      "runtimeArgs": ["node_modules/.bin/next", "dev", "-p", "3021"],
       "port": 3021,
       "autoPort": true
     }

@@ -1,5 +1,57 @@
 # Gold Prices Bot — Progress
 
+## Dubai Retail Price Source (in progress)
+Spec: `docs/specs/dubai-retail-source-v1.md` (rev 4). Website-only second price
+source from dubaicityofgold.com, user-selectable via dropdown. Lazy refresh (no
+cron — Hobby plan blocks hourly). 7-item build order, stop-and-ask after each.
+
+- **[1/7 ✅ 2026-07-10] Fixture + parser tests (test-first).** Captured real AJAX
+  response to `src/lib/__fixtures__/dubai-retail-response.ts`. Extracted pure
+  `parseDubaiRetailHtml(html, now?)` from `scrapeDubaiRetail`. Wrote
+  `src/lib/dubai-retail.test.ts` (7 cases: 5 karats, thousands sep, garbage,
+  minutes/hours/singular/missing timestamp). 6/7 FAIL as predicted — confirms
+  BUG 1 (regex `.*?` can't cross the newline between karat and price spans).
+- **[2/7 ✅ 2026-07-10] Fixed parser (BUG 1).** Added `s` (dotAll) flag to the
+  price regex so lazy `.*?` crosses the newline to each karat's own AED value.
+  All 7 tests green against the real fixture. Next: [3/7] fix duplicate-snapshot
+  race (BUG 2) in `getDubaiRetailDisplayPrices`.
+- **[3/7 ✅ 2026-07-10] Fixed duplicate-snapshot race (BUG 2).**
+  `getDubaiRetailDisplayPrices` no longer calls `getPriceContext()` internally —
+  it now accepts `fxRates` as a parameter (pure conversion). `getDisplayPrices`
+  accepts an optional `PriceContext` to skip its own fetch. Both pages call
+  `getPriceContext()` once, then pass `ctx` and `ctx.current.fxRates` to the two
+  helpers in `Promise.all`. No-args callers (bot, OG, daily-pack) unchanged.
+  All 20 tests green. Next: [4/7] SiteContent normalized view + dropdown + BUG 3
+  default.
+- **[4/7 ✅ 2026-07-10] SiteContent normalized view + dropdown + BUG 3 default.**
+  Added `NormalizedView` interface — both sources reduce to one shape
+  `{rows, karats, timestamp, isStale, attribution, change}` via `useMemo`. Replaced
+  `activeCarat: Carat` with `activeKarat: string`; when switching retail→spot on 14K
+  it clamps to 24K. Sparkline uses derived `sparkCarat: Carat`. Source dropdown
+  (pill toggle: "العالمي/دبي" · "Spot/Dubai") renders only when `retailPayload`
+  exists. BUG 3 fixed: default = `dubai-retail` when available; localStorage
+  reconciled after mount (no hydration mismatch). Footer attribution is dynamic.
+  Browser-verified: 14K shows/hides, clamp works, change badge spot-only, footer
+  switches, localStorage persists, AR + EN both fine. All 20 tests green.
+  Next: [5/7] add strings (both pages) + attribution wiring.
+- **[5/7 ✅ 2026-07-10] Strings + attribution wiring.** Added `sourceLabel`,
+  `sourceSpot`, `sourceRetail`, `sourceRetailAttribution` to `SiteStrings`
+  interface and both page files (AR + EN). Replaced all inline `lang === "ar"`
+  checks in SiteContent dropdown and view useMemo with string props. Footer
+  attribution now driven entirely through strings. All 20 tests green, browser
+  verified. Next: [6/7] full browser verification pass.
+- **[6/7 ✅ 2026-07-11] Full browser verification pass.** Spot-only mode
+  browser-verified on AR + EN: karat switching (4 karats, correct prices), currency
+  sheet (6 currencies + gram/ounce), change badge, context cards (pinned to AED),
+  footer attribution, language toggle, CTA links, FAQ. Source selector correctly
+  hidden when `retailPayload` is null. Code-verified retail paths: default
+  dubai-retail when available, localStorage reconciliation, 14K→24K clamp, change
+  null for retail, dynamic footer attribution, all 4 source strings in both pages.
+  No console errors, no hydration mismatches. TypeScript clean, 20/20 tests pass.
+  Retail selector couldn't be browser-tested (scrape fails locally — ECONNRESET)
+  but code paths verified by review + unit tests.
+  Next: [7/7] deploy and production smoke test.
+
 ## Last completed (2026-07-05)
 - **Website v1 deployed to production**: https://www.gold24price.com
 - Arabic homepage at `/` (RTL), English at `/en` (LTR), OG image at `/api/og/price-card`.
@@ -19,6 +71,22 @@
 - Daily snapshot cron (midnight UTC) + daily-pack cron (04:00 UTC).
 
 ## Next up
+
+### Content Automation Engine v1 (2026-07-10) — approved, next build
+Brainstormed and approved: `docs/specs/content-automation-v1.md` ("Ritual then Firehose")
++ `docs/specs/channel-playbook-v1.md` (per-channel content types, 2026 algorithm notes,
+cadence, funnel map). Shop-rate comparison idea was pressure-tested and rejected (rates are
+uniform; making charges aren't scrapeable) — replaced by weekly offers roundup.
+
+**Session-2 amendments (playbook wins over automation spec where they conflict):**
+- **TikTok OUT for now** — Instagram Reels is the discovery firehose (re-entry trigger in playbook).
+- Ahmed has now CREATED: WhatsApp Channel ✅, Instagram page ✅, Facebook page ✅.
+  → Get the Channel invite URL + set `NEXT_PUBLIC_CHANNEL_URL` in Vercel prod + rebuild
+  (dead-CTA blocker can finally be closed).
+- Locked: strictly faceless content · 15–30 min/day founder time · Arabic-first with EN
+  subtitles/line baked into visuals.
+- Build order still: week 1 board-rate scraper + CTA fix + daily post-pack DM → week 2 poll +
+  milestone detector + Gate 0 → weeks 3–4 video pipeline to IG Reels + FB (Graph API).
 
 ### Website critique (2026-07-05) — pre-MVP-launch fix list
 

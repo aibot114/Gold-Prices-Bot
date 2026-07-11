@@ -169,8 +169,8 @@ export interface DisplayPayload {
   availableCurrencies: SiteCurrency[];
 }
 
-export async function getDisplayPrices(): Promise<DisplayPayload> {
-  const [ctx, premium] = await Promise.all([getPriceContext(), getCalibration()]);
+export async function getDisplayPrices(existingCtx?: PriceContext): Promise<DisplayPayload> {
+  const [ctx, premium] = await Promise.all([existingCtx ?? getPriceContext(), getCalibration()]);
   const { current, dayAgo, stale } = ctx;
   const aedRate = current.fxRates.AED ?? 3.6725;
 
@@ -234,6 +234,128 @@ export interface PriceChange {
   pct: number;
   /** Absolute change of the 24k gram price in the target currency */
   abs24k: number;
+}
+
+// ---------------------------------------------------------------------------
+// Dubai Retail (centurygold.com) — lazy refresh
+// ---------------------------------------------------------------------------
+
+export type RetailKarat = Carat;
+
+export interface DubaiRetailData {
+  prices: Record<string, number>;
+  sourceUpdatedAt: string;
+  scrapedAt: string;
+}
+
+const RETAIL_FRESH_MS = 60 * 60 * 1000; // 1 hour
+const RETAIL_STALE_CAP_MS = 6 * 60 * 60 * 1000; // 6 hours — disable option past this
+
+async function scrapeDubaiRetail(): Promise<DubaiRetailData> {
+  const r = await fetch("https://centurygold.com/todays-gold-price/", {
+    signal: AbortSignal.timeout(10000),
+    cache: "no-store",
+  });
+  if (!r.ok) throw new Error(`centurygold ${r.status}`);
+  const html = await r.text();
+
+  return parseDubaiRetailHtml(html);
+}
+
+const MONTH_MAP: Record<string, number> = {
+  Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5,
+  Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11,
+};
+
+/**
+ * Pure parser for the centurygold.com price page. Extracts per-karat AED
+ * prices from `.cgs-card` blocks and converts the "Last Updated at ..."
+ * label into an absolute UTC timestamp. `now` is injectable for tests.
+ */
+export function parseDubaiRetailHtml(html: string, now: Date = new Date()): DubaiRetailData {
+  const prices: Record<string, number> = {};
+  const cardRe = /cgs-card-price[^>]*>.*?([\d,]+(?:\.\d+)?)\s*<\/div>.*?cgs-card-karat[^>]*>\s*(\d+)K\s/gs;
+  let m: RegExpExecArray | null;
+  while ((m = cardRe.exec(html)) !== null) {
+    prices[m[2]] = parseFloat(m[1].replace(/,/g, ""));
+  }
+  if (!prices["24"]) throw new Error("centurygold parse failed — no 24K price");
+
+  let sourceUpdatedAt = now.toISOString();
+  const tsRe = /Last Updated at (\d{1,2})\s+(\w+)\s+(\d{4})\s+(\d{1,2}):(\d{2})\s+(AM|PM)\s+UAE\s+Time/i;
+  const tsMatch = tsRe.exec(html);
+  if (tsMatch) {
+    const [, day, mon, year, h12, min, ampm] = tsMatch;
+    let hour = parseInt(h12, 10);
+    if (ampm.toUpperCase() === "PM" && hour < 12) hour += 12;
+    if (ampm.toUpperCase() === "AM" && hour === 12) hour = 0;
+    const utc = Date.UTC(parseInt(year, 10), MONTH_MAP[mon] ?? 0, parseInt(day, 10), hour - 4, parseInt(min, 10));
+    sourceUpdatedAt = new Date(utc).toISOString();
+  }
+
+  return { prices, sourceUpdatedAt, scrapedAt: now.toISOString() };
+}
+
+export async function getDubaiRetailPrices(): Promise<DubaiRetailData | null> {
+  const db = getDb();
+  const [row] = await db.select().from(settings).where(eq(settings.key, "dubai_retail_prices")).limit(1);
+
+  const existing = row?.value as unknown as DubaiRetailData | undefined;
+  if (existing?.scrapedAt && Date.now() - new Date(existing.scrapedAt).getTime() < RETAIL_FRESH_MS) {
+    return existing;
+  }
+
+  try {
+    const fresh = await scrapeDubaiRetail();
+    if (row) {
+      await db.update(settings).set({ value: fresh as unknown as Record<string, unknown>, updatedAt: new Date() }).where(eq(settings.key, "dubai_retail_prices"));
+    } else {
+      await db.insert(settings).values({ key: "dubai_retail_prices", value: fresh as unknown as Record<string, unknown> });
+    }
+    return fresh;
+  } catch (e) {
+    console.error("Dubai retail scrape failed:", e);
+    if (existing?.scrapedAt && Date.now() - new Date(existing.scrapedAt).getTime() < RETAIL_STALE_CAP_MS) {
+      return existing;
+    }
+    return null;
+  }
+}
+
+export interface RetailDisplayPayload {
+  byCurrency: Record<SiteCurrency, RetailDisplayPrices>;
+  availableCurrencies: SiteCurrency[];
+  sourceUpdatedAt: string;
+  scrapedAt: string;
+}
+
+export interface RetailDisplayPrices {
+  currency: SiteCurrency;
+  rows: { karat: RetailKarat; perGram: number; perOunce: number }[];
+}
+
+const RETAIL_KARATS: RetailKarat[] = ["24", "22", "21", "18"];
+
+export async function getDubaiRetailDisplayPrices(fxRates: Record<string, number>): Promise<RetailDisplayPayload | null> {
+  const retail = await getDubaiRetailPrices();
+  if (!retail) return null;
+
+  const aedRate = fxRates.AED ?? 3.6725;
+
+  const available: SiteCurrency[] = SITE_CURRENCIES.filter((c) => fxRates[c]);
+  const byCurrency = {} as Record<SiteCurrency, RetailDisplayPrices>;
+
+  for (const cur of available) {
+    const fx = fxRates[cur];
+    const conversionRate = fx / aedRate;
+    const rows = RETAIL_KARATS.filter((k) => retail.prices[k] != null).map((karat) => {
+      const pg = retail.prices[karat] * conversionRate;
+      return { karat, perGram: pg, perOunce: pg * GRAMS_PER_TROY_OZ };
+    });
+    byCurrency[cur] = { currency: cur, rows };
+  }
+
+  return { byCurrency, availableCurrencies: available, sourceUpdatedAt: retail.sourceUpdatedAt, scrapedAt: retail.scrapedAt };
 }
 
 export function priceChange(

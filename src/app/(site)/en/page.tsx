@@ -1,4 +1,4 @@
-import { getDisplayPrices, getDailyHistory, getCalibration } from "@/lib/prices";
+import { getDisplayPrices, getDailyHistory, getCalibration, getDubaiRetailDisplayPrices, getPriceContext } from "@/lib/prices";
 import { computeStats } from "@/lib/site-stats";
 import SiteContent from "../SiteContent";
 
@@ -28,10 +28,12 @@ const FAQS_EN = [
 ];
 
 export default async function EnglishPage() {
-  const [payload, history, premium] = await Promise.all([
-    getDisplayPrices(),
+  const ctx = await getPriceContext();
+  const [payload, history, premium, retailPayload] = await Promise.all([
+    getDisplayPrices(ctx),
     getDailyHistory(30),
     getCalibration(),
+    getDubaiRetailDisplayPrices(ctx.current.fxRates),
   ]);
 
   const { stats } = computeStats(payload, history, premium, "en");
@@ -62,6 +64,10 @@ export default async function EnglishPage() {
     faqTitle: "Frequently Asked Questions",
     faqs: FAQS_EN,
     source: "Live global spot rates (XAU/USD) — gold-api.com · FX rates — open.er-api.com",
+    sourceLabel: "Source",
+    sourceSpot: "Spot",
+    sourceRetail: "Dubai",
+    sourceRetailAttribution: "Retail prices — Century Gold",
     disclaimer: "Prices are for reference only. We don't publish investment recommendations.",
     privacy: "Privacy Policy",
     staleHint: "delayed update",
@@ -127,6 +133,7 @@ export default async function EnglishPage() {
       />
       <SiteContent
         payload={payload}
+        retailPayload={retailPayload}
         strings={strings}
         stats={stats}
         history={historyPoints}

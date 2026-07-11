@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getDisplayPrices, getDailyHistory, getCalibration } from "@/lib/prices";
+import { getDisplayPrices, getDailyHistory, getCalibration, getDubaiRetailDisplayPrices, getPriceContext } from "@/lib/prices";
 import { computeStats } from "@/lib/site-stats";
 import SiteContent from "./SiteContent";
 
@@ -35,10 +35,12 @@ export const metadata: Metadata = {
 };
 
 export default async function ArabicPage() {
-  const [payload, history, premium] = await Promise.all([
-    getDisplayPrices(),
+  const ctx = await getPriceContext();
+  const [payload, history, premium, retailPayload] = await Promise.all([
+    getDisplayPrices(ctx),
     getDailyHistory(30),
     getCalibration(),
+    getDubaiRetailDisplayPrices(ctx.current.fxRates),
   ]);
 
   const { stats } = computeStats(payload, history, premium, "ar");
@@ -69,6 +71,10 @@ export default async function ArabicPage() {
     faqTitle: "أسئلة شائعة",
     faqs: FAQS_AR,
     source: "أسعار فورية عالمية (XAU/USD) — gold-api.com · أسعار صرف — open.er-api.com",
+    sourceLabel: "مصدر السعر",
+    sourceSpot: "العالمي",
+    sourceRetail: "دبي",
+    sourceRetailAttribution: "أسعار التجزئة — سنشري جولد",
     disclaimer: "الأسعار استرشادية فقط. لا ننشر توصيات استثمارية.",
     privacy: "سياسة الخصوصية",
     staleHint: "تأخر في التحديث",
@@ -134,6 +140,7 @@ export default async function ArabicPage() {
       />
       <SiteContent
         payload={payload}
+        retailPayload={retailPayload}
         strings={strings}
         stats={stats}
         history={historyPoints}

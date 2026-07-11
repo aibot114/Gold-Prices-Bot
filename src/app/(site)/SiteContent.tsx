@@ -1,10 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { track } from "@vercel/analytics";
-import type { DisplayPayload, SiteCurrency } from "@/lib/prices";
+import type { DisplayPayload, SiteCurrency, RetailDisplayPayload, PriceChange } from "@/lib/prices";
 import type { Carat } from "@/lib/prices";
 import { calibratedGramPrice } from "@/lib/prices";
+
+type PriceSource = "spot" | "dubai-retail";
 
 interface SiteStrings {
   kicker: string;
@@ -22,6 +24,10 @@ interface SiteStrings {
   faqTitle: string;
   faqs: { q: string; a: string }[];
   source: string;
+  sourceLabel: string;
+  sourceSpot: string;
+  sourceRetail: string;
+  sourceRetailAttribution: string;
   disclaimer: string;
   privacy: string;
   staleHint: string;
@@ -38,6 +44,15 @@ interface Stats {
   cheapestDayPrice: number | null;
 }
 
+interface NormalizedView {
+  rows: { karat: string; perGram: number; perOunce: number }[];
+  karats: string[];
+  timestamp: string;
+  isStale: boolean;
+  attribution: string;
+  change: PriceChange | null;
+}
+
 interface SparkPoint {
   date: string;
   price: number;
@@ -51,6 +66,7 @@ interface HistoryPoint {
 
 interface SiteContentProps {
   payload: DisplayPayload;
+  retailPayload: RetailDisplayPayload | null;
   strings: SiteStrings;
   stats: Stats;
   history: HistoryPoint[];
@@ -145,6 +161,7 @@ function Sparkline({
 
 export default function SiteContent({
   payload,
+  retailPayload,
   strings,
   stats,
   history,
@@ -153,11 +170,49 @@ export default function SiteContent({
 }: SiteContentProps) {
   const [currency, setCurrency] = useState<SiteCurrency>("AED");
   const [unit, setUnit] = useState<"gram" | "ounce">("gram");
-  const [activeCarat, setActiveCarat] = useState<Carat>("24");
+  const [activeKarat, setActiveKarat] = useState("24");
   const [showCurrencySheet, setShowCurrencySheet] = useState(false);
   const [faqOpen, setFaqOpen] = useState<number | null>(null);
+  const [source, setSource] = useState<PriceSource>(
+    retailPayload ? "dubai-retail" : "spot",
+  );
 
-  const data = payload.byCurrency[currency] ?? payload.byCurrency.AED;
+  useEffect(() => {
+    const stored = localStorage.getItem("gold24_price_source");
+    if (stored === "spot") setSource("spot");
+  }, []);
+
+  function handleSourceChange(s: PriceSource) {
+    setSource(s);
+    if (s === "spot" && activeKarat === "14") setActiveKarat("24");
+    localStorage.setItem("gold24_price_source", s);
+    track("source_switch", { source: s, lang });
+  }
+
+  const sparkCarat: Carat = activeKarat === "14" ? "24" : (activeKarat as Carat);
+
+  const view = useMemo<NormalizedView>(() => {
+    if (source === "dubai-retail" && retailPayload) {
+      const rd = retailPayload.byCurrency[currency] ?? retailPayload.byCurrency.AED;
+      return {
+        rows: rd.rows.map((r) => ({ karat: r.karat, perGram: r.perGram, perOunce: r.perOunce })),
+        karats: rd.rows.map((r) => r.karat),
+        timestamp: retailPayload.sourceUpdatedAt,
+        isStale: Date.now() - new Date(retailPayload.scrapedAt).getTime() > 2 * 60 * 60 * 1000,
+        attribution: strings.sourceRetailAttribution,
+        change: null,
+      };
+    }
+    const sd = payload.byCurrency[currency] ?? payload.byCurrency.AED;
+    return {
+      rows: sd.rows.map((r) => ({ karat: r.carat, perGram: r.perGram, perOunce: r.perOunce })),
+      karats: ["24", "22", "21", "18"],
+      timestamp: String(sd.fetchedAt),
+      isStale: sd.stale || Date.now() - new Date(sd.fetchedAt).getTime() > 2 * 60 * 60 * 1000,
+      attribution: strings.source,
+      change: sd.change,
+    };
+  }, [source, currency, retailPayload, payload, strings.source, strings.sourceRetailAttribution]);
 
   const sparkline = useMemo<SparkPoint[]>(() => {
     return history.map((b) => {
@@ -165,23 +220,21 @@ export default function SiteContent({
       const aedRate = b.fxRates.AED ?? 3.6725;
       return {
         date: b.date,
-        price: calibratedGramPrice(b.spotUsdOz, fx, activeCarat, premium, aedRate),
+        price: calibratedGramPrice(b.spotUsdOz, fx, sparkCarat, premium, aedRate),
       };
     });
-  }, [history, currency, activeCarat, premium]);
-  const activeRow = data.rows.find((r) => r.carat === activeCarat) ?? data.rows[0];
+  }, [history, currency, sparkCarat, premium]);
+
+  const activeRow = view.rows.find((r) => r.karat === activeKarat) ?? view.rows[0];
   const displayPrice = unit === "gram" ? activeRow.perGram : activeRow.perOunce;
   const unitLabel = unit === "gram" ? strings.unitGram : strings.unitOunce;
   const botUrl = process.env.NEXT_PUBLIC_BOT_URL ?? "https://wa.me/971524013502";
   const channelUrl = process.env.NEXT_PUBLIC_CHANNEL_URL ?? botUrl;
-  const isStale =
-    data.stale ||
-    Date.now() - new Date(data.fetchedAt).getTime() > 2 * 60 * 60 * 1000;
-  const changeUp = data.change ? data.change.pct >= 0 : null;
-  const hasChange = data.change && Math.abs(data.change.pct) >= 0.01;
+  const changeUp = view.change ? view.change.pct >= 0 : null;
+  const hasChange = view.change && Math.abs(view.change.pct) >= 0.01;
 
   async function handleShare() {
-    track("share_click", { lang, currency, carat: activeCarat });
+    track("share_click", { lang, currency, carat: activeKarat });
     const url =
       lang === "ar"
         ? "https://www.gold24price.com"
@@ -250,10 +303,37 @@ export default function SiteContent({
           </button>
         </div>
 
+        {/* Source selector — only when retail data is available */}
+        {retailPayload && (
+          <div className="mt-3 flex items-center gap-2">
+            <span className="text-[11px] font-medium text-[#A79A78]">
+              {strings.sourceLabel}
+            </span>
+            <div className="flex rounded-full border border-[#E4DAC2] bg-[#F8F3E7] p-0.5">
+              {([
+                { value: "spot" as PriceSource, label: strings.sourceSpot },
+                { value: "dubai-retail" as PriceSource, label: strings.sourceRetail },
+              ]).map((opt) => (
+                <button
+                  key={opt.value}
+                  onClick={() => handleSourceChange(opt.value)}
+                  className={`cursor-pointer rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                    source === opt.value
+                      ? "bg-[#1C1917] text-[#E6C34A] shadow-sm"
+                      : "text-[#78716C] hover:text-[#57534E]"
+                  } ${FOCUS}`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Price */}
         <div className="mt-4 flex items-baseline gap-2">
           <span
-            key={`${currency}-${activeCarat}-${unit}`}
+            key={`${currency}-${activeKarat}-${unit}`}
             className="text-[clamp(3rem,15vw,4rem)] font-bold leading-none tracking-tight text-[#1C1917] tabular-nums animate-[fade-in_0.22s_ease-out]"
           >
             {formatPrice(displayPrice)}
@@ -265,10 +345,10 @@ export default function SiteContent({
         <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
           <p className="text-sm text-[#78716C]">
             {lang === "ar"
-              ? `للـ${unitLabel} · عيار ${activeCarat}`
-              : `per ${unitLabel} · ${activeCarat}K`}
+              ? `للـ${unitLabel} · عيار ${activeKarat}`
+              : `per ${unitLabel} · ${activeKarat}K`}
           </p>
-          {hasChange && data.change && (
+          {hasChange && view.change && (
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
                 changeUp
@@ -277,7 +357,7 @@ export default function SiteContent({
               }`}
             >
               {changeUp ? "▲" : "▼"} {changeUp ? "+" : ""}
-              {data.change.pct.toFixed(2)}% · {strings.sinceYesterday}
+              {view.change.pct.toFixed(2)}% · {strings.sinceYesterday}
             </span>
           )}
         </div>
@@ -294,15 +374,15 @@ export default function SiteContent({
           aria-label={strings.carat}
           className="mt-5 flex justify-center gap-3"
         >
-          {(["24", "22", "21", "18"] as Carat[]).map((k) => {
-            const active = k === activeCarat;
+          {view.karats.map((k) => {
+            const isActive = k === activeKarat;
             return (
               <button
                 key={k}
-                onClick={() => setActiveCarat(k)}
-                aria-pressed={active}
+                onClick={() => setActiveKarat(k)}
+                aria-pressed={isActive}
                 className={`flex h-14 w-14 shrink-0 cursor-pointer flex-col items-center justify-center rounded-full transition-all duration-200 ${FOCUS} ${
-                  active
+                  isActive
                     ? "bg-[#1C1917] text-[#E6C34A] shadow-md"
                     : "border border-[#E7E0D0] bg-white text-[#78716C] hover:border-[#A16207] hover:text-[#57534E]"
                 }`}
@@ -322,14 +402,14 @@ export default function SiteContent({
         <div className="mt-5 flex items-center justify-center gap-1.5 text-xs text-[#78716C]">
           <span
             className={`h-1.5 w-1.5 rounded-full ${
-              isStale ? "bg-[#B8AC8C]" : "bg-[#15803D]"
+              view.isStale ? "bg-[#B8AC8C]" : "bg-[#15803D]"
             }`}
             aria-hidden="true"
           />
-          <time dateTime={new Date(data.fetchedAt as unknown as string).toISOString()}>
-            {formatTimestamp(data.fetchedAt as unknown as string, lang)}
+          <time dateTime={new Date(view.timestamp).toISOString()}>
+            {formatTimestamp(view.timestamp, lang)}
           </time>
-          {isStale && <span>· {strings.staleHint}</span>}
+          {view.isStale && <span>· {strings.staleHint}</span>}
         </div>
 
         {/* CTA row */}
@@ -473,7 +553,7 @@ export default function SiteContent({
 
       {/* Footer */}
       <footer className="mt-9 space-y-1.5 border-t border-[#EFE9DA] pt-5 text-center text-xs text-[#78716C]">
-        <p>{strings.source}</p>
+        <p>{view.attribution}</p>
         <p>{strings.disclaimer}</p>
         <a
           href="/privacy"
