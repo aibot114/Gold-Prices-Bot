@@ -1,0 +1,2 @@
+{"type":"server-started","port":50968,"host":"0.0.0.0","url_host":"localhost","url":"http://localhost:50968","screen_dir":"/tmp/gold-prices-bot/.superpowers/brainstorm/17364-1783861409/content","state_dir":"/tmp/gold-prices-bot/.superpowers/brainstorm/17364-1783861409/state"}
+{"type":"server-stopped","reason":"idle timeout"}
