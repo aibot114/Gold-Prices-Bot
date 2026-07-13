@@ -8,7 +8,7 @@ import {
   calibratedGramPrice,
 } from "@/lib/prices";
 
-export const dynamic = "force-dynamic";
+export const dynamic = "force-dynamic"; // cache-bust
 
 function fmt(value: number): string {
   return new Intl.NumberFormat("en-US", {
