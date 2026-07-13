@@ -26,12 +26,8 @@ async function loadFonts(origin: string): Promise<{
   const [almaraiRegular, almaraiBold, playfair, inter] = await Promise.all([
     fetch(`${origin}/fonts/Almarai-Regular.ttf`).then((r) => r.arrayBuffer()),
     fetch(`${origin}/fonts/Almarai-Bold.ttf`).then((r) => r.arrayBuffer()),
-    fetch(
-      "https://fonts.gstatic.com/s/playfairdisplay/v37/nuFvD-vYSZviVYUb_rj3ij__anPXJzDwcbmjWBN2PKdFvXDXbtY.ttf"
-    ).then((r) => r.arrayBuffer()),
-    fetch(
-      "https://fonts.gstatic.com/s/inter/v13/UcC73FwrK3iLTeHuS_fvQtMwCp50KnMa1ZL7.ttf"
-    ).then((r) => r.arrayBuffer()),
+    fetch(`${origin}/fonts/PlayfairDisplay-Black.ttf`).then((r) => r.arrayBuffer()),
+    fetch(`${origin}/fonts/Inter-SemiBold.ttf`).then((r) => r.arrayBuffer()),
   ]);
   return { almaraiRegular, almaraiBold, playfair, inter };
 }
