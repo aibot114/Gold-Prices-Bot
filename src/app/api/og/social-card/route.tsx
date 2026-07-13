@@ -693,6 +693,10 @@ export async function GET(req: NextRequest) {
       width: 1080,
       height: 1350,
       fonts,
+      headers: {
+        "Content-Type": "image/png",
+        "Cache-Control": "public, max-age=3600, s-maxage=3600",
+      },
     }
   );
 }
