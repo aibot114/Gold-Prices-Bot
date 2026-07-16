@@ -255,6 +255,12 @@ async function scrapeDubaiRetail(): Promise<DubaiRetailData> {
   const r = await fetch("https://centurygold.com/todays-gold-price/", {
     signal: AbortSignal.timeout(10000),
     cache: "no-store",
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
   });
   if (!r.ok) throw new Error(`centurygold ${r.status}`);
   const html = await r.text();
