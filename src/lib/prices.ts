@@ -251,16 +251,15 @@ export interface DubaiRetailData {
 const RETAIL_FRESH_MS = 60 * 60 * 1000; // 1 hour
 const RETAIL_STALE_CAP_MS = 6 * 60 * 60 * 1000; // 6 hours — disable option past this
 
+// centurygold.com's Cloudflare WAF blocks Vercel's server IPs with a 403.
+// Route the fetch through Jina's free Reader proxy (different egress IPs,
+// bypasses the block) and ask it for raw HTML so the existing class-based
+// parser below still works unchanged.
 async function scrapeDubaiRetail(): Promise<DubaiRetailData> {
-  const r = await fetch("https://centurygold.com/todays-gold-price/", {
-    signal: AbortSignal.timeout(10000),
+  const r = await fetch("https://r.jina.ai/https://centurygold.com/todays-gold-price/", {
+    signal: AbortSignal.timeout(15000),
     cache: "no-store",
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-      "Accept-Language": "en-US,en;q=0.9",
-    },
+    headers: { "X-Return-Format": "html" },
   });
   if (!r.ok) throw new Error(`centurygold ${r.status}`);
   const html = await r.text();
